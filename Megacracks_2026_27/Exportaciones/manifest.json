@@ -1,0 +1,30 @@
+{
+  "medidas_provisionales": true,
+  "cierre_validado": false,
+  "cuerpo_mm": [
+    92.0,
+    60.0,
+    1.2
+  ],
+  "pestana_mm": [
+    50.0,
+    8.0
+  ],
+  "piezas": [
+    {
+      "equipo": "REAL MADRID",
+      "posicion": "IZQUIERDA",
+      "stl": "real_madrid_izquierda.stl"
+    },
+    {
+      "equipo": "REAL MADRID",
+      "posicion": "CENTRO",
+      "stl": "real_madrid_centro.stl"
+    },
+    {
+      "equipo": "REAL MADRID",
+      "posicion": "DERECHA",
+      "stl": "real_madrid_derecha.stl"
+    }
+  ]
+}

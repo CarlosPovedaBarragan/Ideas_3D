@@ -1,0 +1,20 @@
+POVECARDS - VERSIONES PROVISIONALES
+
+Imprimir el soporte por separado.
+Importar juntos los tres STL de LOGOTIPO_MULTICOLOR
+como UN OBJETO CON VARIAS PIEZAS.
+Conservar sus posiciones relativas.
+Asignar negro a la placa, blanco a Pove y naranja a Cards.
+Imprimir la placa tumbada, texto hacia arriba.
+Encajar las dos pestañas desde arriba en el soporte.
+
+Carta a 85 grados, inclinada 5 grados hacia atrás.
+Entrada de carta por la derecha.
+Ranuras: 0,6 / 0,9 / 2,4 mm, según versión.
+Profundidad nominal de sujeción: 3 mm.
+Altura del soporte: 22 mm.
+Fondo principal: 10 mm; receptores sobresalen 1,6 mm.
+
+El logotipo es una aproximación tipográfica.
+Comprobar ajuste y estabilidad antes de usar cartas valiosas.
+El fondo estrecho puede resultar insuficiente para evitar vuelcos.

@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+import os
+from datetime import datetime
+
+import FreeCAD as App
+import Part
+import Draft
+import MeshPart
+from FreeCAD import Vector
+
+ANCHO_CAJA = 220.0
+FONDO_CAJA = 217.0
+ALTO_CAJA = 32.0
+PARED = 3.0
+SUELO = 3.0
+
+HOLGURA_TAPA = 0.6
+ESPESOR_TAPA = 3.0
+FALDA_TAPA = 7.0
+
+TEXTO = "PhotoBoX"
+ANCHO_TEXTO = 145.0
+GRABADO = 0.8
+FUENTE_PERSONALIZADA = ""
+
+doc = App.newDocument("PhotoBoX_Estuche")
+
+
+def fuente():
+    rutas = [
+        FUENTE_PERSONALIZADA,
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ]
+    for ruta in rutas:
+        if ruta and os.path.isfile(ruta):
+            return ruta
+    raise RuntimeError("Indica una fuente TTF.")
+
+
+# Caja
+caja = Part.makeBox(ANCHO_CAJA, FONDO_CAJA, ALTO_CAJA)
+vaciado = Part.makeBox(
+    ANCHO_CAJA-2*PARED,
+    FONDO_CAJA-2*PARED,
+    ALTO_CAJA,
+    Vector(PARED, PARED, SUELO)
+)
+caja = caja.cut(vaciado).removeSplitter()
+
+# Tapa
+ancho_hueco = ANCHO_CAJA + HOLGURA_TAPA
+fondo_hueco = FONDO_CAJA + HOLGURA_TAPA
+ancho_tapa = ancho_hueco + 2*PARED
+fondo_tapa = fondo_hueco + 2*PARED
+alto_tapa = FALDA_TAPA + ESPESOR_TAPA
+
+tapa = Part.makeBox(ancho_tapa, fondo_tapa, alto_tapa)
+hueco = Part.makeBox(
+    ancho_hueco, fondo_hueco, FALDA_TAPA+1,
+    Vector(PARED, PARED, -1)
+)
+tapa = tapa.cut(hueco)
+
+temporal = Draft.makeShapeString(
+    String=TEXTO, FontFile=fuente(), Size=10, Tracking=0
+)
+doc.recompute()
+letras = temporal.Shape.copy()
+doc.removeObject(temporal.Name)
+
+b = letras.BoundBox
+escala = ANCHO_TEXTO/b.XLength
+m = App.Matrix()
+m.A11 = m.A22 = m.A33 = escala
+letras = letras.transformGeometry(m)
+b = letras.BoundBox
+
+letras.translate(Vector(
+    (ancho_tapa-b.XLength)/2-b.XMin,
+    (fondo_tapa-b.YLength)/2-b.YMin,
+    alto_tapa-GRABADO-b.ZMin
+))
+tapa = tapa.cut(
+    letras.extrude(Vector(0, 0, GRABADO+1))
+).removeSplitter()
+
+# Orientar la tapa con su cara exterior hacia la cama.
+tapa.rotate(Vector(0, 0, 0), Vector(1, 0, 0), 180)
+b = tapa.BoundBox
+tapa.translate(Vector(-b.XMin, -b.YMin, -b.ZMin))
+
+salida = os.path.join(
+    os.path.expanduser("~"),
+    "Ideas3D_Exportaciones",
+    "PhotoBoX_Estuche",
+    datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+)
+os.makedirs(salida, exist_ok=False)
+
+for nombre, forma, posicion in [
+    ("Caja", caja, Vector(0, 0, 0)),
+    ("Tapa", tapa, Vector(250, 0, 0)),
+]:
+    if not forma.isValid() or len(forma.Solids) != 1:
+        raise RuntimeError("Geometría no válida: " + nombre)
+
+    malla = MeshPart.meshFromShape(
+        Shape=forma, LinearDeflection=0.08,
+        AngularDeflection=0.2, Relative=False
+    )
+    if not malla.isSolid():
+        raise RuntimeError("Malla no cerrada.")
+
+    malla.write(os.path.join(salida, nombre + ".stl"))
+
+    obj = doc.addObject("Part::Feature", nombre)
+    obj.Shape = forma
+    obj.Placement.Base = posicion
+
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor = (0.92, 0.92, 0.92)
+        obj.ViewObject.DisplayMode = "Shaded"
+
+doc.recompute()
+doc.saveAs(os.path.join(salida, "PhotoBoX_Estuche.FCStd"))
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "\nExportado a:\n" + salida +
+    "\nTapa sobrepuesta, sin cierre de bloqueo.\n"
+)

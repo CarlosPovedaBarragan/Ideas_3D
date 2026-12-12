@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+import os
+from datetime import datetime
+
+import FreeCAD as App
+import Part
+import MeshPart
+from FreeCAD import Vector
+
+ESPESOR_PANEL = 3.0
+LARGO_BRAZO = 22.0
+PROFUNDIDAD_ENCAJE = 18.0
+PARED = 2.5
+TECHO = 2.5
+
+HOLGURA_INTERIOR = 0.2
+ESPACIO_CUNA = 1.8
+
+ANCHO_CUNA = 8.0
+LARGO_CUNA = 26.0
+ESPESOR_PUNTA = 0.4
+ESPESOR_SUPERIOR = 2.6
+
+INICIO_PASO = 8.0
+HOLGURA_LATERAL = 0.4
+
+doc = App.newDocument("PhotoBoX_Conectores_Cunas")
+
+
+def caja(x1, y1, z1, x2, y2, z2):
+    return Part.makeBox(
+        x2-x1, y2-y1, z2-z1, Vector(x1, y1, z1)
+    )
+
+
+def normalizar(s):
+    b = s.BoundBox
+    s.translate(Vector(-b.XMin, -b.YMin, -b.ZMin))
+    return s
+
+
+def escuadra(espejada=False):
+    margen = HOLGURA_INTERIOR
+    canal = ESPESOR_PANEL + ESPACIO_CUNA
+    altura = PROFUNDIDAD_ENCAJE + TECHO
+
+    izquierda = -canal - PARED
+    derecha = LARGO_BRAZO + PARED
+    abajo = -LARGO_BRAZO - PARED
+    arriba = canal + PARED
+
+    def bloque(x1, y1, z1, x2, y2, z2):
+        if espejada:
+            x1, x2 = -x2, -x1
+        return caja(x1, y1, z1, x2, y2, z2)
+
+    s = bloque(
+        izquierda, -margen-PARED, 0,
+        derecha, arriba, altura
+    )
+    s = s.fuse(bloque(
+        izquierda, abajo, 0,
+        margen+PARED, arriba, altura
+    ))
+
+    canales = bloque(
+        -canal, -margen, -1,
+        derecha+1, canal, PROFUNDIDAD_ENCAJE
+    )
+    canales = canales.fuse(bloque(
+        -canal, abajo-1, -1,
+        margen, canal, PROFUNDIDAD_ENCAJE
+    ))
+    s = s.cut(canales)
+
+    inicio = INICIO_PASO - HOLGURA_LATERAL/2
+    final = INICIO_PASO + ANCHO_CUNA + HOLGURA_LATERAL/2
+
+    ventana_1 = bloque(
+        inicio, ESPESOR_PANEL-0.4, PROFUNDIDAD_ENCAJE-0.1,
+        final, canal+0.6, altura+1
+    )
+    ventana_2 = bloque(
+        -canal-0.6, -final, PROFUNDIDAD_ENCAJE-0.1,
+        -ESPESOR_PANEL+0.4, -inicio, altura+1
+    )
+
+    s = s.cut(ventana_1).cut(ventana_2).removeSplitter()
+
+    # Techo apoyado en la cama; canales hacia arriba.
+    s.rotate(Vector(0, 0, 0), Vector(1, 0, 0), 180)
+    return normalizar(s)
+
+
+def cuna():
+    puntos = [
+        Vector(0, 0, 0),
+        Vector(0, ESPESOR_PUNTA, 0),
+        Vector(0, ESPESOR_SUPERIOR, LARGO_CUNA),
+        Vector(0, 0, LARGO_CUNA),
+    ]
+    cara = Part.Face(
+        Part.makePolygon(puntos + [puntos[0]])
+    )
+    s = cara.extrude(Vector(ANCHO_CUNA, 0, 0))
+
+    tirador = caja(
+        -2, -1.2, LARGO_CUNA-1,
+        ANCHO_CUNA+2, ESPESOR_SUPERIOR+1.2,
+        LARGO_CUNA+5
+    )
+    s = s.fuse(tirador).removeSplitter()
+
+    s.rotate(Vector(0, 0, 0), Vector(0, 1, 0), 90)
+    return normalizar(s)
+
+
+salida = os.path.join(
+    os.path.expanduser("~"),
+    "Ideas3D_Exportaciones",
+    "PhotoBoX_Cunas",
+    datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+)
+os.makedirs(salida, exist_ok=False)
+
+piezas = [
+    ("Escuadra_Izquierda", escuadra(False), (0, 0, 0)),
+    ("Escuadra_Derecha", escuadra(True), (55, 0, 0)),
+]
+
+for i in range(4):
+    piezas.append(
+        ("Cuna_" + str(i+1), cuna(), (i*45, 55, 0))
+    )
+
+for nombre, forma, posicion in piezas:
+    if (
+        forma.isNull()
+        or not forma.isValid()
+        or len(forma.Solids) != 1
+    ):
+        raise RuntimeError("Pieza no válida: " + nombre)
+
+    malla = MeshPart.meshFromShape(
+        Shape=forma,
+        LinearDeflection=0.06,
+        AngularDeflection=0.15,
+        Relative=False
+    )
+    if not malla.isSolid():
+        raise RuntimeError("Malla no cerrada: " + nombre)
+
+    malla.write(os.path.join(salida, nombre + ".stl"))
+
+    obj = doc.addObject("Part::Feature", nombre)
+    obj.Shape = forma
+    obj.Placement.Base = Vector(*posicion)
+
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor = (
+            (1.0, 0.45, 0.05)
+            if nombre.startswith("Cuna")
+            else (0.12, 0.40, 0.85)
+        )
+        obj.ViewObject.DisplayMode = "Shaded"
+
+doc.recompute()
+doc.saveAs(os.path.join(salida, "PhotoBoX_Cunas.FCStd"))
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "\nPrototipo exportado a:\n" + salida +
+    "\nProbar una esquina. No forzar las cuñas.\n"
+)

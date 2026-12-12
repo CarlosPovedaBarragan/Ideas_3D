@@ -14,8 +14,10 @@ Las medidas comerciales externas conocidas de la lata son aproximadamente 170 ×
 ## Uso
 1. Abre FreeCAD en Windows.
 2. Macro → Macros… → elige `separadores_megacracks.FCMacro` y ejecútala.
-3. Verás el separador de prueba de REAL MADRID. El archivo STL, si se exporta correctamente, se guardará en `Ideas3D_Megacracks_STL` dentro de tu carpeta de usuario.
-4. Modifica los parámetros al principio de la macro. Para generar varios equipos, cambia `GENERAR_TODOS = True`.
-5. Importa el STL en Bambu Studio, colócalo plano y haz una prueba con PLA+ antes de imprimir el resto.
+3. Por defecto se generan tres muestras del primer equipo (REAL MADRID), con la pestaña a la izquierda, en el centro y a la derecha. El nombre va grabado a 0,4 mm de profundidad.
+4. Abre `Ideas3D_Exportaciones/Megacracks_2026_27` en tu carpeta de usuario. Cada ejecución crea una subcarpeta con fecha y hora que contiene los STL, los STEP si `EXPORTAR_STEP = True`, el documento de FreeCAD y `manifest.json`.
+5. Importa una muestra en Bambu Studio e imprímela plana en PLA+ para comprobar el cierre antes de preparar el lote.
 
-**Importante:** La macro crea geometría 3D con nombre de equipo en el árbol de FreeCAD, pero NO graba letras sobre la pieza. La versión posterior puede implementar texto en relieve o alojamiento para etiquetas intercambiables.
+Para cambiar el acabado, ajusta `MODO_TEXTO` a `GRABADO`, `RELIEVE` o `ETIQUETA`. Esta última opción deja la pestaña lisa. Si falta la fuente, indica la ruta de un archivo TTF en `FUENTE_PERSONALIZADA`.
+
+La lista `EQUIPOS` es provisional. Revísala antes de activar `GENERAR_TODOS = True`, que genera una pieza por entrada con la posición indicada.

@@ -1,58 +1,288 @@
 # -*- coding: utf-8 -*-
-# Ideas3D / Megacracks 2026-27 - separadores de equipos parametrizados
-# Abrir y ejecutar desde FreeCAD (Macro > Macros...).
-# Dimensiones SOLO PROVISIONALES; comprobar interior de caja antes de fabricar juego completo.
+import os
+import re
+import json
+import unicodedata
+from datetime import datetime
+
 import FreeCAD as App
 import Part
-import Mesh
-import os
+import Draft
+import MeshPart
+from FreeCAD import Vector
 
-# ------ PARAMETROS (mm) ------
+# MEDIDAS PROVISIONALES. No garantizan el cierre de la caja.
 ANCHO_CUERPO = 92.0
 ALTO_CUERPO = 60.0
 ANCHO_PESTANA = 50.0
 ALTO_PESTANA = 8.0
 ESPESOR = 1.2
-DESPLAZAMIENTO_PESTANA = 42.0  # desde borde izquierdo; debe caber en ANCHO_CUERPO
-# Perfil plano en forma de rectangulo con pestaña superior; no se añade labio perpendicular.
-# Una pestaña sobresaliente puede impedir cerrar la caja: comprobar altura útil.
-EQUIPOS = ["REAL MADRID", "FC BARCELONA", "ATLETICO", "ATHLETIC", "BETIS", "VALENCIA", "SEVILLA"]
-GENERAR_TODOS = False  # True para generar un separador por cada equipo
-EXPORTAR_STL = True
-RUTA_EXPORTACION = os.path.join(os.path.expanduser('~'), 'Ideas3D_Megacracks_STL')
+RADIO = 2.0
 
-assert 0 < ANCHO_PESTANA <= ANCHO_CUERPO
-assert 0 <= DESPLAZAMIENTO_PESTANA <= ANCHO_CUERPO - ANCHO_PESTANA
-assert min(ANCHO_CUERPO, ALTO_CUERPO, ALTO_PESTANA, ESPESOR) > 0
+# GRABADO, RELIEVE o ETIQUETA
+MODO_TEXTO = "GRABADO"
+PROFUNDIDAD_TEXTO = 0.4
+ALTO_TEXTO = 4.0
+FUENTE_PERSONALIZADA = ""
 
-try:
-    os.makedirs(RUTA_EXPORTACION, exist_ok=True)
-except Exception:
-    EXPORTAR_STL = False
+# False: tres muestras del primer equipo.
+# True: un separador por equipo.
+GENERAR_TODOS = False
+EXPORTAR_STEP = True
 
-def pieza():
-    x0, x1 = DESPLAZAMIENTO_PESTANA, DESPLAZAMIENTO_PESTANA + ANCHO_PESTANA
-    w, h, t = ANCHO_CUERPO, ALTO_CUERPO, ALTO_PESTANA
-    pts = [(0,0),(w,0),(w,h),(x1,h),(x1,h+t),(x0,h+t),(x0,h),(0,h)]
-    vec = [App.Vector(x,y,0) for x,y in pts]
-    wire = Part.makePolygon(vec + [vec[0]])
-    shape = Part.Face(wire).extrude(App.Vector(0,0,ESPESOR))
-    return shape
+# Lista heredada, editable y NO confirmada como lista completa.
+EQUIPOS = [
+    ("REAL MADRID", "IZQUIERDA"),
+    ("FC BARCELONA", "CENTRO"),
+    ("ATLETICO", "DERECHA"),
+    ("ATHLETIC", "IZQUIERDA"),
+    ("BETIS", "CENTRO"),
+    ("VALENCIA", "DERECHA"),
+    ("SEVILLA", "IZQUIERDA"),
+]
 
-nombres = EQUIPOS if GENERAR_TODOS else [EQUIPOS[0]]
-doc = App.newDocument('Ideas3D_Separadores_Megacracks_V2')
-for nombre in nombres:
-    objeto = doc.addObject('PartDesign::Feature', 'Separador')
-    objeto.Label = 'Separador - ' + nombre
-    objeto.Shape = pieza()
-    objeto.addProperty('App::PropertyString','Equipo','Etiquetado')
-    objeto.Equipo = nombre
-    objeto.addProperty('App::PropertyString','Nota','Etiquetado')
-    objeto.Nota = 'Nombre pendiente de grabar o colocar como pegatina; STL es geometria sin texto'
-    if EXPORTAR_STL:
-        archivo = 'separador_' + nombre.lower().replace(' ','_') + '.stl'
-        Mesh.export([objeto],os.path.join(RUTA_EXPORTACION,archivo))
+CARPETA_RAIZ = os.path.join(
+    os.path.expanduser("~"),
+    "Ideas3D_Exportaciones",
+    "Megacracks_2026_27"
+)
+
+doc = App.newDocument("Separadores_Megacracks")
+
+
+def nombre_archivo(texto):
+    texto = unicodedata.normalize("NFKD", texto)
+    texto = texto.encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", texto.lower()).strip("_")
+
+
+def fuente():
+    rutas = [
+        FUENTE_PERSONALIZADA,
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ]
+    for ruta in rutas:
+        if ruta and os.path.isfile(ruta):
+            return ruta
+    raise RuntimeError(
+        "Indica FUENTE_PERSONALIZADA o usa MODO_TEXTO='ETIQUETA'."
+    )
+
+
+def redondeado(x, y, ancho, alto, radio, espesor):
+    if radio == 0:
+        return Part.makeBox(
+            ancho, alto, espesor, Vector(x, y, 0)
+        )
+
+    s = Part.makeBox(
+        ancho - 2*radio, alto, espesor,
+        Vector(x + radio, y, 0)
+    )
+    s = s.fuse(Part.makeBox(
+        ancho, alto - 2*radio, espesor,
+        Vector(x, y + radio, 0)
+    ))
+
+    for cx in (x + radio, x + ancho - radio):
+        for cy in (y + radio, y + alto - radio):
+            s = s.fuse(Part.makeCylinder(
+                radio, espesor, Vector(cx, cy, 0)
+            ))
+
+    return s.removeSplitter()
+
+
+def crear(nombre, posicion):
+    posiciones = {
+        "IZQUIERDA": 0.0,
+        "CENTRO": (ANCHO_CUERPO - ANCHO_PESTANA)/2,
+        "DERECHA": ANCHO_CUERPO - ANCHO_PESTANA,
+    }
+
+    if posicion not in posiciones:
+        raise ValueError("Posición desconocida: " + posicion)
+
+    x = posiciones[posicion]
+    solape = max(2*RADIO, 0.5)
+
+    cuerpo = redondeado(
+        0, 0, ANCHO_CUERPO, ALTO_CUERPO, RADIO, ESPESOR
+    )
+    pestana = redondeado(
+        x, ALTO_CUERPO - solape,
+        ANCHO_PESTANA, ALTO_PESTANA + solape,
+        RADIO, ESPESOR
+    )
+
+    s = cuerpo.fuse(pestana).removeSplitter()
+
+    if MODO_TEXTO != "ETIQUETA":
+        temporal = Draft.makeShapeString(
+            String=nombre, FontFile=fuente(),
+            Size=10, Tracking=0
+        )
+        doc.recompute()
+        letras = temporal.Shape.copy()
+        doc.removeObject(temporal.Name)
+
+        if letras.isNull() or not letras.Faces:
+            raise RuntimeError("No se pudo crear el texto.")
+
+        b = letras.BoundBox
+        margen = max(1.2, RADIO)
+
+        disponible_x = ANCHO_PESTANA - 2*margen
+        disponible_y = ALTO_PESTANA - 2*margen
+
+        if min(disponible_x, disponible_y) <= 0:
+            raise ValueError("Pestaña demasiado pequeña.")
+
+        escala = min(
+            disponible_x/b.XLength,
+            disponible_y/b.YLength,
+            ALTO_TEXTO/b.YLength
+        )
+
+        m = App.Matrix()
+        m.A11 = m.A22 = m.A33 = escala
+        letras = letras.transformGeometry(m)
+
+        b = letras.BoundBox
+        z = (
+            ESPESOR - PROFUNDIDAD_TEXTO
+            if MODO_TEXTO == "GRABADO"
+            else ESPESOR - 0.05
+        )
+
+        letras.translate(Vector(
+            x + (ANCHO_PESTANA - b.XLength)/2 - b.XMin,
+            ALTO_CUERPO + (ALTO_PESTANA - b.YLength)/2 - b.YMin,
+            z - b.ZMin
+        ))
+
+        volumen = letras.extrude(
+            Vector(0, 0, PROFUNDIDAD_TEXTO + 0.05)
+        )
+
+        if MODO_TEXTO == "GRABADO":
+            s = s.cut(volumen)
+        else:
+            s = s.fuse(volumen)
+
+        s = s.removeSplitter()
+
+    if s.isNull() or not s.isValid() or len(s.Solids) != 1:
+        raise RuntimeError("Separador no válido: " + nombre)
+
+    return s
+
+
+# VALIDACIÓN
+if min(
+    ANCHO_CUERPO, ALTO_CUERPO, ANCHO_PESTANA,
+    ALTO_PESTANA, ESPESOR
+) <= 0:
+    raise ValueError("Las dimensiones deben ser positivas.")
+
+if ANCHO_PESTANA > ANCHO_CUERPO:
+    raise ValueError("La pestaña es más ancha que el cuerpo.")
+
+if not 0 <= RADIO < min(
+    ANCHO_CUERPO, ALTO_CUERPO, ANCHO_PESTANA, ALTO_PESTANA
+)/2:
+    raise ValueError("Radio incompatible.")
+
+if MODO_TEXTO not in ("GRABADO", "RELIEVE", "ETIQUETA"):
+    raise ValueError("Modo de texto no válido.")
+
+if MODO_TEXTO != "ETIQUETA":
+    if not 0 < PROFUNDIDAD_TEXTO < ESPESOR:
+        raise ValueError("Profundidad de texto no válida.")
+
+if not EQUIPOS:
+    raise ValueError("La lista de equipos está vacía.")
+
+if GENERAR_TODOS:
+    seleccion = EQUIPOS
+    modo = "lote"
+else:
+    seleccion = [
+        (EQUIPOS[0][0], "IZQUIERDA"),
+        (EQUIPOS[0][0], "CENTRO"),
+        (EQUIPOS[0][0], "DERECHA"),
+    ]
+    modo = "prueba"
+
+salida = os.path.join(
+    CARPETA_RAIZ,
+    modo + "_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+)
+os.makedirs(salida, exist_ok=False)
+
+registro = []
+
+for indice, (nombre, posicion) in enumerate(seleccion):
+    forma = crear(nombre, posicion)
+
+    archivo = nombre_archivo(nombre) + "_" + posicion.lower()
+
+    malla = MeshPart.meshFromShape(
+        Shape=forma,
+        LinearDeflection=0.08,
+        AngularDeflection=0.2,
+        Relative=False
+    )
+    if not malla.isSolid():
+        raise RuntimeError("Malla no cerrada: " + nombre)
+
+    malla.write(os.path.join(salida, archivo + ".stl"))
+
+    if EXPORTAR_STEP:
+        forma.exportStep(os.path.join(salida, archivo + ".step"))
+
+    obj = doc.addObject("Part::Feature", "Separador")
+    obj.Label = nombre + " - " + posicion
+    obj.Shape = forma
+    obj.Placement.Base = Vector(
+        (indice % 3)*(ANCHO_CUERPO + 10),
+        (indice // 3)*(ALTO_CUERPO + ALTO_PESTANA + 10),
+        0
+    )
+
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor = (0.92, 0.92, 0.95)
+        obj.ViewObject.DisplayMode = "Shaded"
+
+    registro.append({
+        "equipo": nombre,
+        "posicion": posicion,
+        "stl": archivo + ".stl",
+    })
+
 doc.recompute()
-Gui.activeDocument().activeView().viewAxonometric()
-Gui.activeDocument().activeView().fitAll()
-App.Console.PrintMessage('Separadores listos. Revise medidas antes de imprimir.\n')
+doc.saveAs(os.path.join(salida, "Separadores_Megacracks.FCStd"))
+
+with open(
+    os.path.join(salida, "manifest.json"),
+    "w", encoding="utf-8"
+) as f:
+    json.dump({
+        "medidas_provisionales": True,
+        "cierre_validado": False,
+        "cuerpo_mm": [ANCHO_CUERPO, ALTO_CUERPO, ESPESOR],
+        "pestana_mm": [ANCHO_PESTANA, ALTO_PESTANA],
+        "piezas": registro,
+    }, f, ensure_ascii=False, indent=2)
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewTop()
+    Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "\nExportado a:\n" + salida +
+    "\nMEDIDAS PROVISIONALES. Comprobar cierre sin forzar.\n"
+)

@@ -1,0 +1,191 @@
+# -*- coding: utf-8 -*-
+import os
+import math
+from datetime import datetime
+
+import FreeCAD as App
+import Part
+import MeshPart
+from FreeCAD import Vector
+
+LARGO_FINAL = 120.0
+ALTO_FINAL = 90.0
+
+# Escalar antes de las uniones. Transformar el sólido recortado
+# convierte las esferas en superficies spline y puede invalidar sus aristas.
+# Extremos originales en X: punta de la cola (-56,5) y nariz (66,2).
+sz = ALTO_FINAL / 90.0
+sx = LARGO_FINAL / 122.7
+
+
+def punto(x, y, z):
+    return Vector(x*sx, y*sz, z*sz)
+
+
+doc = App.newDocument("Perrito_Fantasma")
+
+
+def elipsoide(centro, radios):
+    s = Part.makeSphere(1)
+    m = App.Matrix()
+    m.A11, m.A22, m.A33 = punto(*radios)
+    s = s.transformGeometry(m)
+    s.translate(punto(*centro))
+    return s
+
+
+def unir(formas):
+    s = formas[0]
+    for forma in formas[1:]:
+        s = s.fuse(forma)
+    return s.removeSplitter()
+
+
+def anillo(z, rx, ry, ondulacion):
+    puntos = []
+    for i in range(72):
+        a = 2*math.pi*i/72
+        factor = 1 + ondulacion*math.cos(8*a)
+        puntos.append(punto(
+            -5 + rx*factor*math.cos(a),
+            ry*factor*math.sin(a),
+            z
+        ))
+
+    curva = Part.BSplineCurve()
+    curva.interpolate(puntos, PeriodicFlag=True)
+    return Part.Wire([curva.toShape()])
+
+
+secciones = [
+    anillo(0, 47, 27, 0.065),
+    anillo(3, 48, 28, 0.070),
+    anillo(10, 45, 26, 0.045),
+    anillo(22, 40, 23, 0.015),
+    anillo(34, 35, 21, 0),
+    anillo(43, 28, 18, 0),
+    anillo(48, 18, 13, 0),
+]
+
+cuerpo = Part.makeLoft(secciones, True, False)
+lomo = elipsoide((-12, 0, 36), (33, 21, 16))
+cuello = elipsoide((23, 0, 44), (23, 22, 29))
+cabeza = elipsoide((26, 0, 64), (25, 24, 26))
+hocico = elipsoide((49, 0, 49), (15, 18, 12))
+
+orejas = []
+for y in (-24, 24):
+    oreja = elipsoide((22, y, 56), (13, 8, 24))
+    oreja.rotate(
+        punto(22, y, 72), Vector(0, 1, 0), -10
+    )
+    orejas.append(oreja)
+
+tramos_cola = []
+for i in range(25):
+    t = i/24.0
+    tramos_cola.append(Part.makeSphere(
+        (8*(1-t) + 2.5*t)*sx,
+        punto(-36-22*t+4*t*t, 0, 34+36*t)
+    ))
+
+cola = unir(tramos_cola)
+blanco = unir(
+    [cuerpo, lomo, cuello, cabeza, hocico, cola] + orejas
+)
+
+ojo_izquierdo = elipsoide((46, -11, 68), (3.8, 4.5, 8))
+ojo_derecho = elipsoide((46, 11, 68), (3.8, 4.5, 8))
+nariz = elipsoide((63, 0, 53), (3.2, 5.5, 3.5))
+
+
+def punto_hocico(y, z):
+    valor = 1-(y/18.0)**2-((z-49)/12.0)**2
+    if valor <= 0:
+        raise ValueError("Punto de boca fuera del hocico.")
+    return punto(49+15*math.sqrt(valor)-0.3, y, z)
+
+
+tramos_boca = []
+
+for lado in (-1, 1):
+    for i in range(31):
+        t = i/30.0
+        tramos_boca.append(Part.makeSphere(
+            0.85*sz,
+            punto_hocico(
+                lado*9*t,
+                47-3.2*math.sin(math.pi*t)
+            )
+        ))
+
+for i in range(16):
+    tramos_boca.append(Part.makeSphere(
+        0.85*sz, punto_hocico(0, 47+4*i/15.0)
+    ))
+
+boca = unir(tramos_boca)
+
+# Retirar del cuerpo el volumen que ocupan los detalles negros,
+# evitando solapamientos entre materiales.
+for detalle in (ojo_izquierdo, ojo_derecho, nariz, boca):
+    blanco = blanco.cut(detalle)
+blanco = blanco.removeSplitter()
+# Separar los materiales después de vaciar el cuerpo para evitar caras coincidentes.
+boca = boca.cut(nariz)
+
+piezas = [
+    ("Cuerpo_Blanco", blanco, (0.95, 0.95, 0.93)),
+    ("Ojo_Izquierdo", ojo_izquierdo, (0.05, 0.05, 0.05)),
+    ("Ojo_Derecho", ojo_derecho, (0.05, 0.05, 0.05)),
+    ("Nariz", nariz, (0.05, 0.05, 0.05)),
+    ("Boca", boca, (0.05, 0.05, 0.05)),
+]
+
+mover = Vector(56.5*sx, 32*sz, 0)
+
+salida = os.path.join(
+    os.path.expanduser("~"),
+    "Ideas3D_Exportaciones",
+    "Perrito_Fantasma",
+    datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+)
+os.makedirs(salida, exist_ok=False)
+
+for nombre, forma, color in piezas:
+    forma.translate(mover)
+
+    if forma.isNull() or not forma.isValid() or not forma.Solids:
+        raise RuntimeError("Geometría no válida: " + nombre)
+
+    obj = doc.addObject("Part::Feature", nombre)
+    obj.Shape = forma
+
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor = color
+        obj.ViewObject.DisplayMode = "Shaded"
+
+    malla = MeshPart.meshFromShape(
+        Shape=forma,
+        LinearDeflection=0.12,
+        AngularDeflection=0.2,
+        Relative=False
+    )
+    if not malla.isSolid():
+        raise RuntimeError("Malla no cerrada: " + nombre)
+
+    malla.write(os.path.join(salida, nombre + ".stl"))
+
+doc.recompute()
+doc.saveAs(os.path.join(salida, "Perrito_Fantasma.FCStd"))
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "\nAproximación del perrito fantasma: 120 x 90 mm.\n"
+    "Importar todos los STL como piezas de un mismo objeto.\n"
+    "Exportado a:\n" + salida + "\n"
+)

@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+import os
+from datetime import datetime
+
+import FreeCAD as App
+import Part
+import Draft
+import MeshPart
+from FreeCAD import Vector
+
+# TODAS, Carta_Suelta, Carta_Funda o Toploader
+GENERAR = "TODAS"
+
+VERSIONES = {
+    "Carta_Suelta": (70.0, 0.6),
+    "Carta_Funda": (73.0, 0.9),
+    "Toploader": (84.0, 2.4),
+}
+
+# Medidas en milímetros.
+FONDO = 10.0
+ALTO_SOPORTE = 22.0
+
+PROFUNDIDAD_RANURA = 3.0
+POSICION_RANURA = 6.0
+TOPE_IZQUIERDO = 2.0
+ANGULO_CARTA = 85.0
+
+ALTO_PLACA = 15.0
+ESPESOR_PLACA = 2.0
+ANCHO_PESTANA = 5.0
+LARGO_PESTANA = 3.0
+HOLGURA_ENCAJE = 0.3
+
+ALTO_MAXIMO_TEXTO = 8.0
+RELIEVE = 0.6
+PENETRACION_TEXTO = 0.15
+
+FUENTE_PERSONALIZADA = ""
+
+doc = App.newDocument("PoveCards_85_Grados")
+
+
+def caja(ancho, fondo, alto, x=0, y=0, z=0):
+    return Part.makeBox(
+        ancho, fondo, alto, Vector(x, y, z)
+    )
+
+
+def comprobar(s, nombre, unico=False):
+    if s.isNull() or not s.isValid() or not s.Solids:
+        raise RuntimeError("Geometría no válida: " + nombre)
+    if unico and len(s.Solids) != 1:
+        raise RuntimeError("La pieza no es un único sólido: " + nombre)
+
+
+def fuente():
+    rutas = [
+        FUENTE_PERSONALIZADA,
+        "C:/Windows/Fonts/arialbi.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-BoldItalic.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+    ]
+    for ruta in rutas:
+        if ruta and os.path.isfile(ruta):
+            return ruta
+    raise RuntimeError("Indica una fuente TTF en FUENTE_PERSONALIZADA.")
+
+
+def texto(palabra, ruta):
+    temporal = Draft.makeShapeString(
+        String=palabra, FontFile=ruta,
+        Size=10, Tracking=0
+    )
+    doc.recompute()
+    s = temporal.Shape.copy()
+    doc.removeObject(temporal.Name)
+
+    if s.isNull() or not s.Faces:
+        raise RuntimeError("No se pudo generar: " + palabra)
+
+    b = s.BoundBox
+    s.translate(Vector(-b.XMin, -b.YMin, -b.ZMin))
+    return s
+
+
+def posiciones(ancho):
+    return [
+        ancho*0.25-ANCHO_PESTANA/2,
+        ancho*0.75-ANCHO_PESTANA/2
+    ]
+
+
+def soporte(ancho, ancho_ranura):
+    # Cuerpo principal.
+    s = caja(
+        ancho, FONDO-1.4, ALTO_SOPORTE,
+        0, 1.4, 0
+    )
+
+    # Suelo frontal.
+    s = s.fuse(caja(ancho, 1.6, 1.0))
+
+    # Receptores de la placa.
+    for x in posiciones(ancho):
+        s = s.fuse(caja(
+            ANCHO_PESTANA+2.4, 3.6, 4.0,
+            x-1.2, -1.6, 0
+        ))
+
+    for x in posiciones(ancho):
+        alojamiento = caja(
+            ANCHO_PESTANA+HOLGURA_ENCAJE,
+            ESPESOR_PLACA+HOLGURA_ENCAJE,
+            LARGO_PESTANA+0.4,
+            x-HOLGURA_ENCAJE/2,
+            -1-HOLGURA_ENCAJE/2,
+            0.85
+        )
+        s = s.cut(alojamiento)
+
+    # Ranura abierta por la derecha.
+    corte = caja(
+        ancho-TOPE_IZQUIERDO+1,
+        ancho_ranura,
+        PROFUNDIDAD_RANURA+5,
+        TOPE_IZQUIERDO,
+        -ancho_ranura/2,
+        0
+    )
+
+    corte.rotate(
+        Vector(0, 0, 0),
+        Vector(1, 0, 0),
+        -(90-ANGULO_CARTA)
+    )
+
+    corte.translate(Vector(
+        0, POSICION_RANURA,
+        ALTO_SOPORTE-PROFUNDIDAD_RANURA
+    ))
+
+    s = s.cut(corte).removeSplitter()
+    comprobar(s, "Soporte", True)
+    return s
+
+
+def placa_y_textos(ancho, ruta_fuente):
+    # Placa tumbada, con espacio inferior para las pestañas.
+    placa = caja(
+        ancho-2, ALTO_PLACA, ESPESOR_PLACA,
+        1, LARGO_PESTANA, 0
+    )
+
+    placa = placa.fuse(caja(
+        ancho, ALTO_PLACA-2, ESPESOR_PLACA,
+        0, LARGO_PESTANA+1, 0
+    ))
+
+    for x in (1, ancho-1):
+        for y in (
+            LARGO_PESTANA+1,
+            LARGO_PESTANA+ALTO_PLACA-1
+        ):
+            placa = placa.fuse(
+                Part.makeCylinder(
+                    1, ESPESOR_PLACA,
+                    Vector(x, y, 0)
+                )
+            )
+
+    for x in posiciones(ancho):
+        placa = placa.fuse(caja(
+            ANCHO_PESTANA,
+            LARGO_PESTANA+0.5,
+            ESPESOR_PLACA,
+            x, 0, 0
+        ))
+
+    placa = placa.removeSplitter()
+
+    pove = texto("Pove", ruta_fuente)
+    cards = texto("Cards", ruta_fuente)
+    cards.translate(Vector(
+        pove.BoundBox.XLength+0.6, 0, 0
+    ))
+
+    conjunto = Part.makeCompound([pove, cards])
+    b = conjunto.BoundBox
+
+    escala = min(
+        (ancho-8)/b.XLength,
+        ALTO_MAXIMO_TEXTO/b.YLength
+    )
+
+    m = App.Matrix()
+    m.A11 = m.A22 = m.A33 = escala
+
+    pove = pove.transformGeometry(m)
+    cards = cards.transformGeometry(m)
+
+    conjunto = Part.makeCompound([pove, cards])
+    b = conjunto.BoundBox
+
+    mover = Vector(
+        (ancho-b.XLength)/2-b.XMin,
+        LARGO_PESTANA+(ALTO_PLACA-b.YLength)/2-b.YMin,
+        ESPESOR_PLACA-PENETRACION_TEXTO-b.ZMin
+    )
+
+    pove.translate(mover)
+    cards.translate(mover)
+
+    alto_extrusion = RELIEVE+PENETRACION_TEXTO
+
+    pove = pove.extrude(Vector(0, 0, alto_extrusion))
+    cards = cards.extrude(Vector(0, 0, alto_extrusion))
+
+    # Sin solapamientos entre materiales.
+    negra = placa.cut(pove).cut(cards).removeSplitter()
+
+    comprobar(negra, "Placa negra", True)
+    comprobar(pove, "Pove")
+    comprobar(cards, "Cards")
+
+    return negra, pove, cards
+
+
+def exportar(s, ruta):
+    comprobar(s, os.path.basename(ruta))
+
+    malla = MeshPart.meshFromShape(
+        Shape=s,
+        LinearDeflection=0.06,
+        AngularDeflection=0.15,
+        Relative=False
+    )
+
+    if not malla.isSolid():
+        raise RuntimeError("Malla no cerrada: " + ruta)
+
+    malla.write(ruta)
+
+
+def agregar(grupo, nombre, s, color, posicion):
+    obj = doc.addObject("Part::Feature", nombre)
+    obj.Label = nombre.replace("_", " ")
+    obj.Shape = s
+    obj.Placement.Base = Vector(*posicion)
+    grupo.addObject(obj)
+
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor = color
+        obj.ViewObject.DisplayMode = "Shaded"
+
+    return obj
+
+
+if GENERAR == "TODAS":
+    seleccion = list(VERSIONES)
+elif GENERAR in VERSIONES:
+    seleccion = [GENERAR]
+else:
+    raise ValueError("Versión no reconocida.")
+
+ruta_fuente = fuente()
+
+salida = os.path.join(
+    os.path.expanduser("~"),
+    "Ideas3D_Exportaciones",
+    "PoveCards",
+    datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+)
+os.makedirs(salida, exist_ok=False)
+
+for indice, nombre in enumerate(seleccion):
+    ancho, ancho_ranura = VERSIONES[nombre]
+
+    base = soporte(ancho, ancho_ranura)
+    negra, blanco, naranja = placa_y_textos(ancho, ruta_fuente)
+
+    carpeta = os.path.join(salida, nombre)
+    os.makedirs(carpeta)
+
+    # Soporte separado.
+    exportar(
+        base,
+        os.path.join(carpeta, "01_SOPORTE_NEGRO.stl")
+    )
+
+    # Logotipo: importar estos tres archivos juntos.
+    carpeta_logo = os.path.join(carpeta, "LOGOTIPO_MULTICOLOR")
+    os.makedirs(carpeta_logo)
+
+    exportar(
+        negra,
+        os.path.join(carpeta_logo, "02_PLACA_NEGRA.stl")
+    )
+    exportar(
+        blanco,
+        os.path.join(carpeta_logo, "03_POVE_BLANCO.stl")
+    )
+    exportar(
+        naranja,
+        os.path.join(carpeta_logo, "04_CARDS_NARANJA.stl")
+    )
+
+    grupo = doc.addObject(
+        "App::DocumentObjectGroup", nombre
+    )
+
+    x = indice*110
+
+    agregar(
+        grupo, nombre+"_Soporte",
+        base, (0.05, 0.05, 0.05), (x, 0, 0)
+    )
+    agregar(
+        grupo, nombre+"_Placa",
+        negra, (0.05, 0.05, 0.05), (x, 25, 0)
+    )
+    agregar(
+        grupo, nombre+"_Pove",
+        blanco, (0.96, 0.96, 0.96), (x, 25, 0)
+    )
+    agregar(
+        grupo, nombre+"_Cards",
+        naranja, (1.0, 0.35, 0.0), (x, 25, 0)
+    )
+
+doc.recompute()
+doc.saveAs(os.path.join(salida, "PoveCards_85_Grados.FCStd"))
+
+with open(
+    os.path.join(salida, "LEEME.txt"),
+    "w", encoding="utf-8"
+) as f:
+    f.write(
+        "POVECARDS - VERSIONES PROVISIONALES\n\n"
+        "Imprimir el soporte por separado.\n"
+        "Importar juntos los tres STL de LOGOTIPO_MULTICOLOR\n"
+        "como UN OBJETO CON VARIAS PIEZAS.\n"
+        "Conservar sus posiciones relativas.\n"
+        "Asignar negro a la placa, blanco a Pove y naranja a Cards.\n"
+        "Imprimir la placa tumbada, texto hacia arriba.\n"
+        "Encajar las dos pestañas desde arriba en el soporte.\n\n"
+        "Carta a 85 grados, inclinada 5 grados hacia atrás.\n"
+        "Entrada de carta por la derecha.\n"
+        "Ranuras: 0,6 / 0,9 / 2,4 mm, según versión.\n"
+        "Profundidad nominal de sujeción: 3 mm.\n"
+        "Altura del soporte: 22 mm.\n"
+        "Fondo principal: 10 mm; receptores sobresalen 1,6 mm.\n\n"
+        "El logotipo es una aproximación tipográfica.\n"
+        "Comprobar ajuste y estabilidad antes de usar cartas valiosas.\n"
+        "El fondo estrecho puede resultar insuficiente para evitar vuelcos.\n"
+    )
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "\nPoveCards exportado a:\n" + salida +
+    "\nProbar ajuste y estabilidad antes del uso.\n"
+)

@@ -1,5 +1,7 @@
 # Ficha CP
 
+[V3 de doble cara lisa, sin surco](Doble_Lisa/) · [ZIP completo](Doble_Lisa/Ficha_CP_Lisa.zip) · [3MF para Bambu Studio](Doble_Lisa/Ficha_CP_Lisa.3mf)
+
 [Versión de doble cara para Bambu Studio](Doble_Cara/) · [ZIP de doble cara](Doble_Cara/Ficha_CP_Doble.zip) · [ZIP de una cara](Ficha_CP.zip)
 
 ## Versión de una cara
